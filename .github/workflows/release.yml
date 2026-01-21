@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: cachix/install-nix-action@v27
+        with:
+          nix_path: nixpkgs=channel:nixos-unstable
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Build docker image
+        run: nix build .#docker --out-link docker-image
+
+      - name: Generate source closure
+        run: |
+          chmod +x scripts/source-closure.sh
+          ./scripts/source-closure.sh .#docker source-closure.nar
+          zstd -19 source-closure.nar -o source-closure.nar.zst
+
+      - name: Prepare release artifacts
+        run: |
+          cp docker-image whoami-docker-${{ github.ref_name }}.tar.gz
+          mv source-closure.nar.zst whoami-source-closure-${{ github.ref_name }}.nar.zst
+
+      - name: Generate checksums
+        run: |
+          sha256sum whoami-docker-${{ github.ref_name }}.tar.gz > checksums.txt
+          sha256sum whoami-source-closure-${{ github.ref_name }}.nar.zst >> checksums.txt
+
+      - name: Create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            whoami-docker-${{ github.ref_name }}.tar.gz
+            whoami-source-closure-${{ github.ref_name }}.nar.zst
+            checksums.txt
+          body: |
+            ## Verifiable Supply Chain Release
+
+            This release includes:
+            - `whoami-docker-${{ github.ref_name }}.tar.gz` - Docker image (load with `docker load < file`)
+            - `whoami-source-closure-${{ github.ref_name }}.nar.zst` - Complete source closure for offline rebuild (zstd compressed)
+            - `checksums.txt` - SHA256 checksums
+
+            ### Verify reproducibility
+
+            To verify the docker image is bit-for-bit reproducible:
+
+            ```bash
+            # Decompress and import the source closure
+            zstd -d whoami-source-closure-${{ github.ref_name }}.nar.zst -o source-closure.nar
+            nix-store --import < source-closure.nar
+
+            # Rebuild offline
+            nix build .#docker --offline
+
+            # Compare hashes
+            sha256sum result
+            ```
+
+            The hash should match the published docker image.
