@@ -27,7 +27,7 @@ jobs:
         run: |
           chmod +x scripts/source-closure.sh
           ./scripts/source-closure.sh .#docker source-closure.nar
-          zstd -19 source-closure.nar -o source-closure.nar.zst
+          zstd -9 source-closure.nar -o source-closure.nar.zst
 
       - name: Prepare release artifacts
         run: |
